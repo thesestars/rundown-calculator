@@ -793,6 +793,19 @@
 
       
     </script>
+    <script>
+function sendHeight() {
+  const height = document.body.scrollHeight;
+  window.parent.postMessage({ type: "resize", height: height }, "*");
+}
+
+// Run when page loads
+window.addEventListener("load", sendHeight);
+
+// Watch for changes (like Generate button)
+const observer = new MutationObserver(sendHeight);
+observer.observe(document.body, { childList: true, subtree: true });
+</script>
   </body>
 </html>
 
