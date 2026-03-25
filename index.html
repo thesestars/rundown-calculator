@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>317 Rundown - Embeddable Rundown Calculator</title>
+    <style>
+      :root {
+        --bg: #ffffff;
+        --ink: #111;
+        --grid: #111;
+        --soft: #f4f4f4;
+        --soft2: #eaf6ea;
+        --accent: #0a8f2a; /* green */
+        --warn: #b00020; /* red */
+        --cell-size: 44px;        /* unified cell size for balance */
+        --radius: 10px;
+        --shadow: 0 6px 22px rgba(0, 0, 0, 0.08);
+        --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+
+        /* Rundown digit colors (mirror pairs) */
+        --digit-red: #cc0000;       /* 2, 7 */
+        --digit-blue: #0066cc;      /* 4, 9 */
+        --digit-purple: #8800aa;    /* 0, 5 */
+        --digit-default: #111;      /* 1, 3, 6, 8 */
+
+        /* Rundown cell backgrounds */
+        --cell-zero-bg: #fffacd;    /* light yellow for 0 */
+        --cell-default-bg: #eaf6ea; /* soft green (same as --soft2) */
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 18px;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font);
+      }
+
+      /* Wrapper keeps it embeddable + centered */
+      .app {
+        width: min(520px, 100%);
+        margin: 0 auto;
+      }
+
+      /* Top inputs (not in the reference card, but required) */
+      .controls {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+
+      .controlsRow {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        align-items: end;
+      }
+
+      .controlsRow .buttons {
+        grid-column: 1 / -1;
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      label {
+        display: block;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+      }
+
+      input[type="text"] {
+        width: 100%;
+        height: 40px;
+        padding: 0 10px;
+        border: 2px solid #222;
+        border-radius: 8px;
+        font-size: 18px;
+        font-weight: 700;
+        outline: none;
+        background: #fff;
+      }
+
+      input[type="text"]:focus {
+        border-color: #000;
+        box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.08);
+      }
+
+      .error {
+        color: var(--warn);
+        font-weight: 700;
+        font-size: 13px;
+        display: none;
+        grid-column: 1 / -1;
+        margin-top: 4px;
+      }
+
+      button {
+        height: 40px;
+        padding: 0 16px;
+        border: 2px solid #111;
+        border-radius: 8px;
+        background: #111;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        cursor: pointer;
+        white-space: nowrap;
+        flex: 1;
+      }
+
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      /* The card layout */
+      .card {
+        border: 2px solid var(--grid);
+        border-radius: var(--radius);
+        overflow: hidden;
+        box-shadow: var(--shadow);
+        background: #fff;
+      }
+
+      /* Title row */
+      .titleRow {
+        display: grid;
+        grid-template-columns: 1fr;
+        border-bottom: 2px solid var(--grid);
+        background: #fff;
+      }
+
+      .title {
+        text-align: center;
+        padding: 10px 8px;
+        font-size: clamp(18px, 4vw, 24px);
+        font-weight: 900;
+        line-height: 1.2;
+        color: var(--accent);
+        text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.2);
+      }
+
+      /* Main grid: left results + right picks - equal width halves */
+      .mainGrid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+
+      @media (max-width: 480px) {
+        .controlsRow {
+          grid-template-columns: 1fr;
+        }
+        button { width: 100%; }
+        .mainGrid { grid-template-columns: 1fr; }
+        .leftPane { border-right: none; border-bottom: 2px solid var(--grid); }
+      }
+
+      .leftPane {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      /* Right: 3 prior rows + workout header + 9 pick rows (+ optional pad rows) */
+      .rightPane {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .leftPane { border-right: 2px solid var(--grid); }
+
+      /*
+       * Each "sync row" matches one rundown cell row height so left/right line up.
+       * Right fixed stack = 3 (Prior Games) + 1 (workout title) + WORKOUT_ROWS picks.
+       */
+      .syncRow {
+        height: var(--cell-size);
+        min-height: var(--cell-size);
+        flex-shrink: 0;
+        box-sizing: border-box;
+        border-bottom: 2px solid var(--grid);
+      }
+
+      .priorDrawsRow {
+        display: grid;
+        place-items: center;
+        background: var(--soft);
+        font-weight: 900;
+        font-size: 14px;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+
+      .priorLabelsRow {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        background: #fafafa;
+      }
+
+      .priorLabelsRow span {
+        display: grid;
+        place-items: center;
+        font-size: 12px;
+        font-weight: 900;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: #8b4513;
+        border-right: 2px solid var(--grid);
+      }
+
+      .priorLabelsRow span:last-child {
+        border-right: none;
+      }
+
+      .priorInputsRow {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        background: #fff;
+      }
+
+      .priorHalf {
+        display: grid;
+        place-items: center;
+        border-right: 2px solid var(--grid);
+        padding: 0 4px;
+        min-width: 0;
+      }
+
+      .priorHalf:last-child {
+        border-right: none;
+      }
+
+      .priorDrawBlockInput {
+        width: 100%;
+        max-width: 120px;
+        height: 32px;
+        border: 2px solid #222;
+        border-radius: 6px;
+        text-align: center;
+        font-size: 17px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        outline: none;
+        color: var(--digit-blue);
+        background: #fff;
+      }
+
+      .priorDrawBlockInput:focus {
+        border-color: #000;
+        box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.08);
+      }
+
+      .workoutHeaderRow {
+        display: grid;
+        place-items: center;
+        background: var(--soft2);
+        padding: 2px 6px;
+      }
+
+      .workoutHeaderRow .label {
+        font-weight: 900;
+        font-size: 12px;
+        color: var(--accent);
+        text-align: center;
+        line-height: 1.2;
+      }
+
+      /* Headers inside panes — same height as rundown cells for row sync */
+      .paneHeader {
+        display: grid;
+        place-items: center;
+        border-bottom: 2px solid var(--grid);
+        height: var(--cell-size);
+        min-height: var(--cell-size);
+        box-sizing: border-box;
+        padding: 2px 6px;
+      }
+
+      .leftHeader {
+        background: var(--soft);
+      }
+      .leftHeader .ohio {
+        text-align: center;
+        font-weight: 900;
+        font-size: 16px;
+        letter-spacing: 0.06em;
+      }
+
+      /* Body grids */
+      .resultsGrid,
+      .picksGrid,
+      .rightPadGrid {
+        display: grid;
+        align-content: start;
+        flex-shrink: 0;
+        grid-template-columns: repeat(3, 1fr);
+      }
+
+      .cell {
+        height: var(--cell-size);
+        border-right: 2px solid var(--grid);
+        border-bottom: 2px solid var(--grid);
+        display: grid;
+        place-items: center;
+        font-size: 26px;
+        font-weight: 900;
+        color: #111;
+        background: #fff;
+        user-select: none;
+      }
+
+      /* Remove right border on last column in each grid */
+      .resultsGrid .cell:nth-child(3n),
+      .picksGrid .cell:nth-child(3n),
+      .rightPadGrid .cell:nth-child(3n) {
+        border-right: none;
+      }
+
+      .cellSpacer {
+        background: #eef5ee;
+        cursor: default;
+      }
+
+      /* Bottom row: enter the draw you want to verify against the rundown (e.g. next winning 172) */
+      .checkDrawCell {
+        background: #ffe8cc;
+        padding: 0 4px;
+      }
+
+      .checkDrawInput {
+        width: 100%;
+        max-width: 36px;
+        height: 34px;
+        border: 2px solid #222;
+        border-radius: 8px;
+        text-align: center;
+        font-size: 22px;
+        font-weight: 900;
+        outline: none;
+        color: var(--digit-blue);
+        background: #fff;
+      }
+
+      .checkDrawInput:focus {
+        border-color: #000;
+        box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.12);
+      }
+
+      /* Heavy frame on every rundown cell that matches a check digit */
+      .rundownDigitCell.drawHit {
+        box-shadow: inset 0 0 0 4px #111;
+        position: relative;
+        z-index: 1;
+      }
+
+      /* Soft “separation” between left and right columns like spreadsheet */
+      .picksGrid .cell {
+        padding: 0;
+        background: #fff !important;
+      }
+
+      /* Rundown digit color classes (mirror pairs for easy visual distinction) */
+      .digit-red    { color: var(--digit-red); }      /* 2, 7 */
+      .digit-blue   { color: var(--digit-blue); }     /* 4, 9 */
+      .digit-purple { color: var(--digit-purple); }   /* 0, 5 */
+      .digit-default { color: var(--digit-default); } /* 1, 3, 6, 8 */
+
+      /* Rundown cell background classes */
+      .cell-zero-bg    { background: var(--cell-zero-bg) !important; }    /* light yellow for 0 */
+      .cell-default-bg { background: var(--cell-default-bg) !important; } /* soft green */
+
+      .pickInput {
+        width: 100%;
+        height: 100%;
+        border: 0;
+        background: transparent;
+        text-align: center;
+        font-size: 18px;
+        font-weight: 800;
+        outline: none;
+        color: var(--digit-blue); /* blue text */
+      }
+
+      .pickInput::placeholder {
+        color: #aaa;
+        font-weight: 700;
+      }
+
+      /* Footer */
+      .footer {
+        display: grid;
+        grid-template-columns: 1fr;
+        border-top: 2px solid var(--grid);
+      }
+      .footer .site {
+        text-align: center;
+        padding: 8px 6px;
+        font-weight: 800;
+        font-size: 16px;
+        background: #fff;
+        color: var(--accent);
+        text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.15);
+      }
+      .footer .luck {
+        text-align: center;
+        padding: 10px 6px;
+        font-weight: 900;
+        font-size: 20px;
+        background: var(--soft2);
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <div class="controls" aria-label="Rundown inputs">
+        <div class="controlsRow">
+          <div>
+            <label for="rundownNum">Rundown #</label>
+            <input id="rundownNum" type="text" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="317" />
+          </div>
+          <div>
+            <label for="lastDraw">Last Draw</label>
+            <input id="lastDraw" type="text" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="651" />
+          </div>
+          <div class="buttons">
+            <button id="generateBtn" type="button">Generate Rundown</button>
+            <button id="clearPicksBtn" type="button">Clear Picks</button>
+          </div>
+        </div>
+      
+      </div>
+      <div id="errorMsg" class="error" role="status" aria-live="polite">
+        Please enter exactly 3 digits in both fields.
+      </div>
+
+      <div class="card" role="application" aria-label="Rundown calculator card">
+        <div class="titleRow">
+          <div class="title">
+            TheseStars Rundown Calculator
+          </div>
+        </div>
+
+        <div class="mainGrid">
+          <!-- LEFT: results -->
+          <div class="leftPane">
+            <div class="paneHeader leftHeader">
+              <div class="ohio">RUNDOWN</div>
+            </div>
+            <div id="resultsGrid" class="resultsGrid" aria-label="Rundown results"></div>
+          </div>
+
+          <!-- RIGHT: 3 sync rows (Prior Draws) + workout header + 9 pick rows + optional pad -->
+          <div class="rightPane">
+            <div class="syncRow priorDrawsRow" aria-label="Prior draws reference">Prior Draws</div>
+            <div class="syncRow priorLabelsRow" aria-hidden="true">
+              <span>Midday</span>
+              <span>Evening</span>
+            </div>
+            <div class="syncRow priorInputsRow" aria-label="Enter two prior draws, three digits each">
+              <div class="priorHalf">
+                <input type="text" id="priorMid" class="priorDrawBlockInput" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="000" aria-label="Midday prior draw, three digits" />
+              </div>
+              <div class="priorHalf">
+                <input type="text" id="priorEve" class="priorDrawBlockInput" inputmode="numeric" autocomplete="off" maxlength="3" placeholder="000" aria-label="Evening prior draw, three digits" />
+              </div>
+            </div>
+            <div class="syncRow workoutHeaderRow">
+              <div class="label">Player Combo Workout</div>
+            </div>
+            <div id="picksGrid" class="picksGrid" aria-label="Pick entry grid (9 rows, 27 combos max)"></div>
+            <div id="rightPadGrid" class="rightPadGrid" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <div class="footer" aria-hidden="true">
+          <div class="site">Bet The Stars.Com</div>
+          <div class="luck">☘️ GOOD LUCK! ☘️</div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      /**
+       * Rundown math (left grid): start from Last Draw as the first row; each next row adds
+       * the rundown number digit-wise (mod 10). Stops when the row matches the starting draw again.
+       *
+       * Right side fixed height in rows: 3 (Prior Draws) + 1 (workout title) + WORKOUT_ROWS picks.
+       * Spacers + bottom “check draw” row on the left keep the card aligned; check row does not affect math.
+       *
+       * Check row: enter the next winning draw (3 digits). Any rundown cell matching 1/7/2 etc. gets a heavy border.
+       * Prior Mid / Eve: optional notes only. Player Combo Workout: 9×3 inputs (27 combos max); notes only.
+       */
+
+      const rundownNumEl = document.getElementById("rundownNum");
+      const lastDrawEl = document.getElementById("lastDraw");
+      const generateBtn = document.getElementById("generateBtn");
+      const resultsGrid = document.getElementById("resultsGrid");
+      const picksGrid = document.getElementById("picksGrid");
+      const rightPadGrid = document.getElementById("rightPadGrid");
+      const errorMsg = document.getElementById("errorMsg");
+      /** ROI cap: 9 rows × 3 columns = 27 combo slots */
+      const WORKOUT_ROWS = 9;
+      /** Must match the right pane: 3 prior-draw sync rows + workout header + pick rows */
+      const RIGHT_FIXED_ROWS = 3 + 1 + WORKOUT_ROWS;
+
+      function onlyDigits3(value) {
+        return /^[0-9]{3}$/.test(value);
+      }
+
+      function normalize3(value) {
+        // keep digits only, max 3
+        return (value || "").replace(/\D/g, "").slice(0, 3);
+      }
+
+      function setValidityUI(isValid) {
+        generateBtn.disabled = !isValid;
+        errorMsg.style.display = isValid ? "none" : "block";
+      }
+
+      function buildRundown(rundownStr, lastDrawStr) {
+  const adders = rundownStr.split("").map(Number); // 3,1,7
+  const start = lastDrawStr.split("").map(Number); // 2,8,9
+
+  const columns = [
+    [start[0]],
+    [start[1]],
+    [start[2]]
+  ];
+
+  let current = [...start];
+
+  // safety cap so we never infinite-loop
+  const MAX_ROWS = 20;
+
+  while (true) {
+    // add rundown digits
+    current = current.map((val, i) => (val + adders[i]) % 10);
+
+    columns[0].push(current[0]);
+    columns[1].push(current[1]);
+    columns[2].push(current[2]);
+
+    // stop ONLY when full row returns to starting draw
+    if (
+      current[0] === start[0] &&
+      current[1] === start[1] &&
+      current[2] === start[2]
+    ) {
+      break;
+    }
+
+    if (columns[0].length >= MAX_ROWS) break;
+  }
+
+  return {
+    columns,
+    rows: columns[0].length
+  };
+}
+
+      function clearGrid(el) {
+        while (el.firstChild) el.removeChild(el.firstChild);
+      }
+
+      /**
+       * Returns the CSS class for a digit's text color based on mirror pairs:
+       * - 2, 7 = red
+       * - 4, 9 = blue
+       * - 0, 5 = purple
+       * - 1, 3, 6, 8 = default (black)
+       */
+      function getDigitColorClass(digit) {
+        const d = Number(digit);
+        if (d === 2 || d === 7) return "digit-red";
+        if (d === 4 || d === 9) return "digit-blue";
+        if (d === 0 || d === 5) return "digit-purple";
+        return "digit-default";
+      }
+
+      /**
+       * Returns the CSS class for a cell's background:
+       * - 0 = light yellow
+       * - all others = soft green
+       */
+      function getCellBgClass(digit) {
+        const d = Number(digit);
+        return d === 0 ? "cell-zero-bg" : "cell-default-bg";
+      }
+
+      function attachPickSanitizer(input) {
+        input.addEventListener("input", () => {
+          const next = (input.value || "").replace(/\D/g, "").slice(0, 3);
+          if (input.value !== next) input.value = next;
+        });
+      }
+
+      function attachPriorBlockSanitizer(input) {
+        input.addEventListener("input", () => {
+          const next = (input.value || "").replace(/\D/g, "").slice(0, 3);
+          if (input.value !== next) input.value = next;
+        });
+      }
+
+      /** Build the 9×3 workout grid once; survives rundown regeneration so picks are kept. */
+      function ensureWorkoutGrid() {
+        if (picksGrid.children.length > 0) return;
+
+        for (let row = 0; row < WORKOUT_ROWS; row++) {
+          for (let c = 0; c < 3; c++) {
+            const cell = document.createElement("div");
+            cell.className = "cell";
+
+            const input = document.createElement("input");
+            input.type = "text";
+            input.className = "pickInput";
+            input.inputMode = "numeric";
+            input.autocomplete = "off";
+            input.maxLength = 3;
+            input.placeholder = "";
+            input.setAttribute("aria-label", "Player combo row " + (row + 1) + " column " + (c + 1));
+
+            attachPickSanitizer(input);
+
+            cell.appendChild(input);
+            picksGrid.appendChild(cell);
+          }
+        }
+      }
+
+      function appendLeftSpacerRow() {
+        for (let c = 0; c < 3; c++) {
+          const cell = document.createElement("div");
+          cell.className = "cell cellSpacer";
+          cell.setAttribute("aria-hidden", "true");
+          resultsGrid.appendChild(cell);
+        }
+      }
+
+      function appendRightSpacerRow() {
+        for (let c = 0; c < 3; c++) {
+          const cell = document.createElement("div");
+          cell.className = "cell cellSpacer";
+          cell.setAttribute("aria-hidden", "true");
+          rightPadGrid.appendChild(cell);
+        }
+      }
+
+      function getSavedCheckDigits() {
+        return [1, 2, 3].map((n) => {
+          const el = document.getElementById("checkDigit" + n);
+          return el ? el.value.replace(/\D/g, "").slice(0, 1) : "";
+        });
+      }
+
+      function attachCheckDigitInput(input) {
+        input.addEventListener("input", () => {
+          const v = (input.value || "").replace(/\D/g, "").slice(0, 1);
+          if (input.value !== v) input.value = v;
+          updateDrawHitHighlights();
+        });
+      }
+
+      /** Highlight every generated rundown cell whose digit appears in the three check inputs. */
+      function updateDrawHitHighlights() {
+        const want = new Set();
+        resultsGrid.querySelectorAll(".checkDrawInput").forEach((inp) => {
+          const ch = (inp.value || "").replace(/\D/g, "").slice(0, 1);
+          if (ch !== "") want.add(ch);
+        });
+        resultsGrid.querySelectorAll(".rundownDigitCell").forEach((cell) => {
+          const d = cell.dataset.digit;
+          if (d !== undefined && want.has(d)) cell.classList.add("drawHit");
+          else cell.classList.remove("drawHit");
+        });
+      }
+
+      function appendCheckDrawRow(savedDigits) {
+        for (let c = 0; c < 3; c++) {
+          const cell = document.createElement("div");
+          cell.className = "cell checkDrawCell";
+          const input = document.createElement("input");
+          input.type = "text";
+          input.className = "checkDrawInput";
+          input.id = "checkDigit" + (c + 1);
+          input.inputMode = "numeric";
+          input.autocomplete = "off";
+          input.maxLength = 1;
+          input.placeholder = "·";
+          input.setAttribute(
+            "aria-label",
+            "Draw to check — digit " + (c + 1) + " (highlights matching digits in rundown above)"
+          );
+          if (savedDigits[c]) input.value = savedDigits[c];
+          attachCheckDigitInput(input);
+          cell.appendChild(input);
+          resultsGrid.appendChild(cell);
+        }
+      }
+
+      /**
+       * Left: R rundown rows + optional spacer rows + 1 check row (3 digit inputs).
+       * Total body rows under header = max(RIGHT_FIXED_ROWS, 2 + R) so the card stays aligned with the right pane.
+       */
+      function renderRundownResults({ columns, rows }) {
+        const savedCheck = getSavedCheckDigits();
+
+        clearGrid(resultsGrid);
+        clearGrid(rightPadGrid);
+
+        for (let row = 0; row < rows; row++) {
+          for (let c = 0; c < 3; c++) {
+            const cell = document.createElement("div");
+            const value = columns[c][row];
+            const colorClass = getDigitColorClass(value);
+            const bgClass = getCellBgClass(value);
+            const d = value === undefined ? "" : String(value);
+            cell.className = `cell rundownDigitCell ${colorClass} ${bgClass}`.trim();
+            cell.dataset.digit = d;
+            cell.textContent = d;
+            resultsGrid.appendChild(cell);
+          }
+        }
+
+        const targetRows = Math.max(RIGHT_FIXED_ROWS, 2 + rows);
+        const spacerCount = Math.max(0, targetRows - 2 - rows);
+        const padRight = targetRows - RIGHT_FIXED_ROWS;
+
+        for (let p = 0; p < spacerCount; p++) appendLeftSpacerRow();
+        appendCheckDrawRow(savedCheck);
+        for (let p = 0; p < padRight; p++) appendRightSpacerRow();
+
+        updateDrawHitHighlights();
+      }
+
+      function onInputsChanged() {
+  const r = normalize3(rundownNumEl.value);
+  const w = normalize3(lastDrawEl.value);
+
+  if (rundownNumEl.value !== r) rundownNumEl.value = r;
+  if (lastDrawEl.value !== w) lastDrawEl.value = w;
+
+  const valid = onlyDigits3(r) && onlyDigits3(w);
+  setValidityUI(valid);
+}
+
+      function generate() {
+        const r = rundownNumEl.value.trim();
+        const w = lastDrawEl.value.trim();
+
+        if (r.length !== 3 || w.length !== 3) {
+          alert("Enter 3 digits for Rundown and Last Draw");
+          return;
+        }
+
+        ensureWorkoutGrid();
+        const rundown = buildRundown(r, w);
+        renderRundownResults(rundown);
+      }
+
+      function clearPicks() {
+        picksGrid.querySelectorAll("input.pickInput").forEach((input) => {
+          input.value = "";
+        });
+        resultsGrid.querySelectorAll(".checkDrawInput").forEach((input) => {
+          input.value = "";
+        });
+        updateDrawHitHighlights();
+      }
+
+      document.querySelectorAll(".priorDrawBlockInput").forEach((el) => {
+        attachPriorBlockSanitizer(el);
+      });
+
+      generateBtn.addEventListener("click", generate);
+      document.getElementById("clearPicksBtn").addEventListener("click", clearPicks);
+
+      rundownNumEl.addEventListener("input", onInputsChanged);
+      lastDrawEl.addEventListener("input", onInputsChanged);
+
+      /* Show workout slots on load; rundown fills after Generate */
+      ensureWorkoutGrid();
+      onInputsChanged();
+
+      
+    </script>
+  </body>
+</html>
+
